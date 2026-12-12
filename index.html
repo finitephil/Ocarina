@@ -341,9 +341,9 @@
   function midiHz(m) { return 440 * Math.pow(2, (m - 69) / 12); }
 
   /* =====================================================================
-     Audio (Web Audio): soft tone + breath noise + vibrato + reverb
+     Audio (Web Audio): soft tone + vibrato + reverb
      ===================================================================== */
-  var ctx = null, osc, toneGain, noiseGain, vibGain, master, wasGate = false;
+  var ctx = null, osc, toneGain, vibGain, master;
   var pendingMic = state.airMode === 'blow';
 
   function makeImpulse(seconds, decay) {
@@ -395,19 +395,7 @@
     vibGain.gain.value = 0;
     lfo.connect(vibGain); vibGain.connect(osc.detune);
 
-    // breath noise
-    var nbuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
-    var nd = nbuf.getChannelData(0);
-    for (var i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
-    var noise = ctx.createBufferSource();
-    noise.buffer = nbuf; noise.loop = true;
-    var nfilter = ctx.createBiquadFilter();
-    nfilter.type = 'bandpass'; nfilter.frequency.value = 1600; nfilter.Q.value = 0.6;
-    noiseGain = ctx.createGain();
-    noiseGain.gain.value = 0;
-    noise.connect(nfilter); nfilter.connect(noiseGain); noiseGain.connect(bus);
-
-    osc.start(); lfo.start(); noise.start();
+    osc.start(); lfo.start();
   }
 
   function ensureAudio() {
@@ -436,14 +424,6 @@
 
     holdParam(toneGain.gain, now);
     toneGain.gain.setTargetAtTime(on ? 0.5 : 0, now, tau);
-
-    holdParam(noiseGain.gain, now);
-    if (on) {
-      noiseGain.gain.setTargetAtTime(0.35, now, 0.004);           // short chiff at the start
-      noiseGain.gain.setTargetAtTime(0.03, now + 0.04, 0.05);
-    } else {
-      noiseGain.gain.setTargetAtTime(0, now, 0.01);
-    }
 
     holdParam(vibGain.gain, now);
     if (on) vibGain.gain.setTargetAtTime(6, now + 0.4, 0.3);     // vibrato fades in
