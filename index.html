@@ -1,0 +1,880 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Ocarina</title>
+<meta name="description" content="A 12-hole chromatic ocarina you can play with multitouch.">
+<meta name="theme-color" content="#1a2438">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Ocarina">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<style>
+  :root {
+    --bg1: #1a2438;
+    --bg2: #331f38;
+    --ink: #ffffff;
+    --muted: rgba(255, 255, 255, 0.6);
+    --accent: #3b82f6;
+    --good: #34c759;
+    --warn: #ff9f0a;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden; background: var(--bg1);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Rounded", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    overscroll-behavior: none;
+    -webkit-user-select: none; user-select: none;
+    -webkit-touch-callout: none;
+    touch-action: none;
+  }
+  #stage {
+    position: fixed; inset: 0;
+    background: linear-gradient(135deg, var(--bg1), var(--bg2));
+    touch-action: none;
+  }
+
+  /* ---------- holes ---------- */
+  .hole, .air {
+    position: absolute; border-radius: 50%;
+    transform: translate(-50%, -50%);
+    display: flex; align-items: center; justify-content: center;
+    pointer-events: none;
+  }
+  .hole {
+    background: radial-gradient(circle at 50% 50%, #000 0%, #1c1c1c 55%, #333 100%);
+    border: 4px solid rgba(255, 255, 255, 0.35);
+    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.5);
+    transition: transform 60ms ease-out;
+  }
+  .hole.covered {
+    background: radial-gradient(circle at 50% 50%, #ffd6a3 0%, #e8a672 60%, #d88557 100%);
+    border-color: rgba(255, 255, 255, 0.75);
+    transform: translate(-50%, -50%) scale(0.97);
+  }
+  .hole.guide { box-shadow: 0 0 0 6px var(--good), 0 0 18px 6px rgba(52, 199, 89, 0.75); }
+  .hole span {
+    font-weight: 700; color: #fff; display: none; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+  }
+  .editing .hole span { display: block; }
+  .editing .hole, .editing .air { outline: 2px dashed rgba(255, 255, 255, 0.9); outline-offset: 5px; }
+
+  .air {
+    background: linear-gradient(#585858, #333);
+    border: 4px solid rgba(255, 255, 255, 0.35);
+    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.5);
+    flex-direction: column; gap: 2px; color: #fff;
+    transition: box-shadow 120ms ease-out;
+  }
+  .air.on {
+    background: linear-gradient(#73e6ff, #1a8cf2);
+    border-color: rgba(255, 255, 255, 0.9);
+    box-shadow: 0 0 22px rgba(0, 200, 255, 0.85);
+  }
+  .air svg { width: 28px; height: 28px; }
+  .air span { font-size: 15px; font-weight: 800; letter-spacing: 0.04em; }
+
+  /* ---------- top bar ---------- */
+  #topbar {
+    position: fixed; left: 0; right: 0; top: 0;
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+    padding: max(env(safe-area-inset-top), 14px) max(env(safe-area-inset-right), 16px) 0 max(env(safe-area-inset-left), 16px);
+    pointer-events: none; z-index: 5;
+  }
+  #topbar > * { pointer-events: auto; }
+  .btn {
+    appearance: none; -webkit-appearance: none; border: 0; border-radius: 12px;
+    padding: 10px 16px; font: inherit; font-size: 16px; font-weight: 600;
+    color: #fff; background: var(--accent); cursor: pointer; min-height: 40px;
+  }
+  .btn.gray { background: #6b7280; }
+  .btn.green { background: var(--good); color: #05260f; }
+  .btn.orange { background: rgba(255, 159, 10, 0.25); color: var(--warn); }
+  .btn:active { filter: brightness(0.85); }
+  #center { text-align: center; pointer-events: none; flex: 1; min-width: 0; }
+  #center > * { pointer-events: none; }
+  #note { font-size: 36px; font-weight: 600; line-height: 1.1; }
+  #sub { font-size: 12px; color: var(--muted); font-weight: 500; }
+  #cov, #hint { font-size: 12px; font-family: ui-monospace, Menlo, Consolas, monospace; color: rgba(255, 255, 255, 0.45); }
+  #hint { color: rgba(255, 214, 10, 0.85); }
+  #editTools {
+    display: none; align-items: center; justify-content: center; gap: 10px; pointer-events: auto; flex: 1;
+  }
+  .editing #editTools { display: flex; }
+  .editing #center { display: none; }
+  #editTools input[type=range] { width: 180px; }
+
+  /* ---------- settings sheet ---------- */
+  #backdrop {
+    position: fixed; inset: 0; z-index: 10; display: none;
+    background: rgba(0, 0, 0, 0.45); align-items: center; justify-content: center;
+    padding: 16px;
+  }
+  #backdrop.open { display: flex; }
+  #sheet {
+    width: min(380px, 100%); max-height: 100%; overflow-y: auto;
+    background: #20252f; border-radius: 18px; padding: 18px 20px 20px;
+    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.6); touch-action: pan-y;
+    -webkit-user-select: none;
+  }
+  #sheet h2 { margin: 0 0 12px; font-size: 20px; }
+  #sheet h3 { margin: 16px 0 6px; font-size: 14px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; }
+  #sheet input[type=range] { width: 100%; }
+  .seg { display: flex; background: #2f3542; border-radius: 10px; padding: 3px; gap: 3px; }
+  .seg button {
+    flex: 1; border: 0; background: transparent; color: #fff; font: inherit; font-size: 14px;
+    padding: 8px 4px; border-radius: 8px; cursor: pointer;
+  }
+  .seg button.sel { background: #5b6478; font-weight: 700; }
+  .note { font-size: 13px; color: var(--muted); margin: 8px 0 0; line-height: 1.35; }
+  .err { color: #ff6b6b; }
+  #meter { position: relative; height: 14px; border-radius: 7px; background: rgba(255, 255, 255, 0.15); overflow: hidden; margin-top: 8px; }
+  #meterFill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--good); }
+  #meterLine { position: absolute; top: 0; bottom: 0; width: 3px; background: #ff453a; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .row .btn { padding: 8px 14px; min-height: 36px; }
+  .switch { width: 46px; height: 28px; border-radius: 14px; background: #4b5262; position: relative; border: 0; cursor: pointer; }
+  .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; transition: transform 150ms; }
+  .switch.on { background: var(--good); }
+  .switch.on::after { transform: translateX(18px); }
+  .hidden { display: none !important; }
+
+  #rotate {
+    position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 12px); transform: translateX(-50%);
+    background: rgba(0, 0, 0, 0.6); color: #fff; padding: 8px 14px; border-radius: 14px; font-size: 13px;
+    display: none; z-index: 4; pointer-events: none;
+  }
+  @media (orientation: portrait) { #rotate { display: block; } }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+
+<div id="topbar">
+  <button id="editBtn" class="btn">Edit Layout</button>
+  <div id="center">
+    <div id="note">A4</div>
+    <div id="sub"></div>
+    <div id="cov"></div>
+    <div id="hint"></div>
+  </div>
+  <div id="editTools">
+    <span style="font-size:18px">&#9675;</span>
+    <input id="sizeSlider" type="range" min="0.6" max="1.6" step="0.01">
+    <span style="font-size:30px">&#9675;</span>
+    <button id="resetBtn" class="btn orange">Reset</button>
+  </div>
+  <button id="gearBtn" class="btn gray" aria-label="Settings">&#9881;&#xFE0E; Settings</button>
+</div>
+
+<div id="rotate">Turn your device sideways for more room</div>
+
+<div id="backdrop">
+  <div id="sheet" role="dialog" aria-label="Settings">
+    <h2>Settings</h2>
+
+    <h3>Volume</h3>
+    <input id="volSlider" type="range" min="0" max="1" step="0.01">
+
+    <h3>Ocarina</h3>
+    <div id="segRange" class="seg"></div>
+
+    <h3>Air button</h3>
+    <div id="segAir" class="seg"></div>
+
+    <div id="blowBox" class="hidden">
+      <h3>Blow sensitivity</h3>
+      <input id="sensSlider" type="range" min="0" max="1" step="0.01">
+      <div id="meter"><div id="meterFill"></div><div id="meterLine"></div></div>
+      <p class="note">Puff or blow into the microphone. The note plays while the sound lasts, so short puffs give short notes. The air starts when the green bar passes the red line. Headphones stop the speaker from setting it off. You can still tap the Air button by hand.</p>
+      <p id="micMsg" class="note err"></p>
+    </div>
+    <div id="spaceBox" class="hidden">
+      <p class="note">Hold the <b>space bar</b> on a keyboard to blow air. You can still tap the Air button by hand.</p>
+    </div>
+
+    <h3>Fingering guide</h3>
+    <div class="row">
+      <span>Show fingering</span>
+      <button id="guideSwitch" class="switch" aria-label="Fingering guide"></button>
+    </div>
+    <div id="guideBox" class="hidden">
+      <div class="row" style="margin-top:10px">
+        <button id="guideDown" class="btn gray">&minus;</button>
+        <b id="guideName">A</b>
+        <button id="guideUp" class="btn gray">+</button>
+      </div>
+      <p class="note">Green rings show which holes to cover.</p>
+    </div>
+
+    <div class="row" style="margin-top:20px">
+      <span class="note" style="margin:0">Layout and settings are saved on this device.</span>
+      <button id="closeBtn" class="btn">Done</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  /* =====================================================================
+     Fingering data
+     Hole order (matches the standard 12-hole chart diagram):
+      0 L1 (left index)   1 L2 (left middle)  2 L3 (left ring)   3 L4 (left pinky)
+      4 small left hole   5 small right hole
+      6 R1 (right middle) 7 R2 (right index)  8 R3 (right ring)  9 R4 (right pinky)
+     10 right thumb      11 left thumb
+     '#' = covered, 'o' = open. Lowest note first (A4 ... F6 on an alto).
+     ===================================================================== */
+  var HOLE_COUNT = 12;
+  var NOTE_COUNT = 21;
+  var LABELS = ['LI', 'LM', 'LR', 'LP', 'L\u2022', 'R\u2022', 'RM', 'RI', 'RR', 'RP', 'RT', 'LT'];
+  var SIZE = [1, 1, 1, 1, 0.72, 0.72, 1, 1, 1, 1, 1, 1];
+  var WEIGHTS = [1, 1, 1, 1, 0.6, 0.6, 1, 1, 1, 1, 1, 1];
+  var CHART = [
+    '############', // A
+    '#####o######', // A#
+    '####o#######', // B
+    '####oo######', // C
+    '####o####o##', // C#
+    '####oo###o##', // D
+    '####o###oo##', // D#
+    '####oo##oo##', // E
+    '####ooo#oo##', // F
+    '####oooo#o##', // F#
+    '####oooooo##', // G
+    '##o#oooo#o##', // G#
+    '##o#oooooo##', // A
+    '#oo#oooo#o##', // A#
+    '#oo#oooooo##', // B
+    'ooo#oooooo##', // C
+    'ooo#oooo#o#o', // C#
+    'ooo#oooooo#o', // D
+    'ooo#oooo#ooo', // D#
+    'ooo#oooooooo', // E
+    'oooooooooooo'  // F
+  ];
+  var MASKS = CHART.map(function (row) {
+    var m = 0;
+    for (var i = 0; i < row.length; i++) if (row.charAt(i) === '#') m |= (1 << i);
+    return m;
+  });
+  var NOTE_NAMES = ['C', 'C\u266F/D\u266D', 'D', 'D\u266F/E\u266D', 'E', 'F', 'F\u266F/G\u266D', 'G', 'G\u266F/A\u266D', 'A', 'A\u266F/B\u266D', 'B'];
+  var RANGES = { bass: { name: 'Bass', low: 45 }, alto: { name: 'Alto', low: 69 }, soprano: { name: 'Soprano', low: 81 } };
+  var AIR_MODES = [['toggle', 'Toggle'], ['hold', 'Hold'], ['blow', 'Blow'], ['space', 'Space']];
+
+  var DEFAULT_HOLES = [
+    [0.10, 0.56], [0.18, 0.49], [0.26, 0.42], [0.34, 0.34], [0.22, 0.60],
+    [0.57, 0.38],
+    [0.65, 0.47], [0.58, 0.57], [0.73, 0.38], [0.82, 0.30],
+    [0.64, 0.71], [0.36, 0.70]
+  ];
+  var DEFAULT_AIR = [0.5, 0.8];
+
+  function popcount(n) { var c = 0; while (n) { c += n & 1; n >>= 1; } return c; }
+  function clamp(v, a, b) { return Math.min(Math.max(v, a), b); }
+
+  /* =====================================================================
+     State (saved in localStorage)
+     ===================================================================== */
+  var STORE_KEY = 'ocarina.web.v1';
+  var state = {
+    holes: DEFAULT_HOLES.map(function (p) { return p.slice(); }),
+    air: DEFAULT_AIR.slice(),
+    scale: 1, volume: 0.75, range: 'alto', airMode: 'toggle', sens: 0.6,
+    guide: null,
+    editing: false, airOn: false
+  };
+  var covered = {};   // hole index -> true
+
+  function save() {
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify({
+        holes: state.holes, air: state.air, scale: state.scale, volume: state.volume,
+        range: state.range, airMode: state.airMode, sens: state.sens
+      }));
+    } catch (e) { /* storage may be unavailable */ }
+  }
+  function load() {
+    try {
+      var raw = localStorage.getItem(STORE_KEY);
+      if (!raw) return;
+      var s = JSON.parse(raw);
+      if (s.holes && s.holes.length === HOLE_COUNT) state.holes = s.holes;
+      if (s.air && s.air.length === 2) state.air = s.air;
+      if (typeof s.scale === 'number') state.scale = s.scale;
+      if (typeof s.volume === 'number') state.volume = s.volume;
+      if (RANGES[s.range]) state.range = s.range;
+      if (typeof s.sens === 'number') state.sens = s.sens;
+      for (var i = 0; i < AIR_MODES.length; i++) if (AIR_MODES[i][0] === s.airMode) state.airMode = s.airMode;
+    } catch (e) { /* ignore */ }
+  }
+  load();
+
+  /* =====================================================================
+     Pitch from fingering
+     ===================================================================== */
+  function coveredMask() {
+    var m = 0;
+    for (var k in covered) if (covered[k]) m |= (1 << parseInt(k, 10));
+    return m;
+  }
+  function bestNote(mask) {
+    var count = popcount(mask), best = 0, bestCost = Infinity;
+    for (var n = 0; n < MASKS.length; n++) {
+      var diff = MASKS[n] ^ mask, cost = 0;
+      for (var i = 0; i < HOLE_COUNT; i++) if (diff & (1 << i)) cost += WEIGHTS[i];
+      cost += 0.01 * Math.abs(popcount(MASKS[n]) - count);
+      cost += 0.0001 * n;
+      if (cost < bestCost) { bestCost = cost; best = n; }
+    }
+    return best;
+  }
+  function currentMidi() { return RANGES[state.range].low + bestNote(coveredMask()); }
+  function midiName(m) { return NOTE_NAMES[m % 12] + (Math.floor(m / 12) - 1); }
+  function midiHz(m) { return 440 * Math.pow(2, (m - 69) / 12); }
+
+  /* =====================================================================
+     Audio (Web Audio): soft tone + breath noise + vibrato + reverb
+     ===================================================================== */
+  var ctx = null, osc, toneGain, noiseGain, vibGain, master, wasGate = false;
+  var pendingMic = state.airMode === 'blow';
+
+  function makeImpulse(seconds, decay) {
+    var rate = ctx.sampleRate, len = Math.floor(rate * seconds);
+    var buf = ctx.createBuffer(2, len, rate);
+    for (var c = 0; c < 2; c++) {
+      var d = buf.getChannelData(c);
+      for (var i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay);
+    }
+    return buf;
+  }
+
+  function buildAudio() {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) { /* optional */ }
+    ctx = new AC({ latencyHint: 'interactive' });
+
+    var comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -12; comp.ratio.value = 4; comp.attack.value = 0.003; comp.release.value = 0.15;
+    comp.connect(ctx.destination);
+
+    master = ctx.createGain();
+    master.gain.value = state.volume;
+    master.connect(comp);
+
+    var bus = ctx.createGain();
+    bus.connect(master);
+    var convolver = ctx.createConvolver();
+    convolver.buffer = makeImpulse(1.8, 2.5);
+    var wet = ctx.createGain();
+    wet.gain.value = 0.16;
+    bus.connect(convolver); convolver.connect(wet); wet.connect(master);
+
+    // tone: fundamental + soft overtones
+    osc = ctx.createOscillator();
+    var real = new Float32Array([0, 0, 0, 0, 0]);
+    var imag = new Float32Array([0, 1, 0.12, 0.04, 0.015]);
+    osc.setPeriodicWave(ctx.createPeriodicWave(real, imag));
+    osc.frequency.value = midiHz(currentMidi());
+    toneGain = ctx.createGain();
+    toneGain.gain.value = 0;
+    osc.connect(toneGain); toneGain.connect(bus);
+
+    // vibrato
+    var lfo = ctx.createOscillator();
+    lfo.frequency.value = 5.2;
+    vibGain = ctx.createGain();
+    vibGain.gain.value = 0;
+    lfo.connect(vibGain); vibGain.connect(osc.detune);
+
+    // breath noise
+    var nbuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+    var nd = nbuf.getChannelData(0);
+    for (var i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+    var noise = ctx.createBufferSource();
+    noise.buffer = nbuf; noise.loop = true;
+    var nfilter = ctx.createBiquadFilter();
+    nfilter.type = 'bandpass'; nfilter.frequency.value = 1600; nfilter.Q.value = 0.6;
+    noiseGain = ctx.createGain();
+    noiseGain.gain.value = 0;
+    noise.connect(nfilter); nfilter.connect(noiseGain); noiseGain.connect(bus);
+
+    osc.start(); lfo.start(); noise.start();
+  }
+
+  function ensureAudio() {
+    if (!ctx) buildAudio();
+    if (ctx && ctx.state !== 'running') { try { ctx.resume(); } catch (e) { /* ignore */ } }
+    if (pendingMic && ctx) { pendingMic = false; startMic(); }
+  }
+
+  function holdParam(param, now) {
+    param.cancelScheduledValues(now);
+    param.setValueAtTime(param.value, now);
+  }
+
+  function updatePitch() {
+    if (!ctx) return;
+    var now = ctx.currentTime;
+    osc.frequency.setTargetAtTime(midiHz(currentMidi()), now, 0.006);
+  }
+
+  function updateAir() {
+    if (!ctx) return;
+    var on = state.airOn && !state.editing;
+    var fast = state.airMode === 'blow' || state.airMode === 'space';
+    var now = ctx.currentTime;
+    var tau = on ? (fast ? 0.004 : 0.015) : (fast ? 0.010 : 0.030);
+
+    holdParam(toneGain.gain, now);
+    toneGain.gain.setTargetAtTime(on ? 0.5 : 0, now, tau);
+
+    holdParam(noiseGain.gain, now);
+    if (on) {
+      noiseGain.gain.setTargetAtTime(0.35, now, 0.004);           // short chiff at the start
+      noiseGain.gain.setTargetAtTime(0.03, now + 0.04, 0.05);
+    } else {
+      noiseGain.gain.setTargetAtTime(0, now, 0.01);
+    }
+
+    holdParam(vibGain.gain, now);
+    if (on) vibGain.gain.setTargetAtTime(6, now + 0.4, 0.3);     // vibrato fades in
+    else vibGain.gain.setTargetAtTime(0, now, 0.05);
+  }
+
+  function updateVolume() {
+    if (ctx) master.gain.setTargetAtTime(state.volume, ctx.currentTime, 0.02);
+  }
+
+  /* =====================================================================
+     Air control
+     ===================================================================== */
+  function setAir(on) {
+    if (state.airOn === on) return;
+    state.airOn = on;
+    updateAir();
+    render();
+  }
+
+  /* =====================================================================
+     Microphone "blow" detection (browser echo cancellation is switched on)
+     ===================================================================== */
+  var micStream = null, micAnalyser = null, micBuf = null, micTimer = null;
+  var gate = false, peakHold = 0, lowCount = 0, cooldownUntil = 0, micLevel = 0, micStarting = false;
+  var micMsgEl = document.getElementById('micMsg');
+
+  function blowThreshold() { return 0.3 * Math.pow(0.02, state.sens); }
+  function meterFraction(level) {
+    var v = Math.max(level, 0.0005);
+    return clamp((Math.log(v) - Math.log(0.0005)) / (Math.log(0.5) - Math.log(0.0005)), 0, 1);
+  }
+
+  function startMic() {
+    if (micStream || micStarting) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      micMsgEl.textContent = 'This browser cannot use the microphone here (it needs https).';
+      return;
+    }
+    ensureAudioContextOnly();
+    micStarting = true;
+    micMsgEl.textContent = '';
+    try { if (navigator.audioSession) navigator.audioSession.type = 'play-and-record'; } catch (e) { /* optional */ }
+    navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false }
+    }).then(function (stream) {
+      micStarting = false;
+      if (state.airMode !== 'blow') { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
+      micStream = stream;
+      var src = ctx.createMediaStreamSource(stream);
+      var hp = ctx.createBiquadFilter();
+      hp.type = 'highpass'; hp.frequency.value = 40;
+      micAnalyser = ctx.createAnalyser();
+      micAnalyser.fftSize = 512;
+      micAnalyser.smoothingTimeConstant = 0;
+      src.connect(hp); hp.connect(micAnalyser);       // not connected to the speakers
+      micBuf = new Float32Array(micAnalyser.fftSize);
+      micTimer = setInterval(micTick, 8);
+    }).catch(function () {
+      micStarting = false;
+      micMsgEl.textContent = 'Microphone access was denied. Allow it in your browser settings, then pick Blow again.';
+    });
+  }
+
+  function ensureAudioContextOnly() { if (!ctx) buildAudio(); if (ctx && ctx.state !== 'running') ctx.resume(); }
+
+  function stopMic() {
+    if (micTimer) { clearInterval(micTimer); micTimer = null; }
+    if (micStream) { micStream.getTracks().forEach(function (t) { t.stop(); }); micStream = null; }
+    micAnalyser = null; gate = false; micLevel = 0;
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) { /* optional */ }
+  }
+
+  function micTick() {
+    if (!micAnalyser) return;
+    micAnalyser.getFloatTimeDomainData(micBuf);
+    var sum = 0;
+    for (var i = 0; i < micBuf.length; i++) sum += micBuf[i] * micBuf[i];
+    var level = Math.sqrt(sum / micBuf.length);
+    micLevel = level;
+
+    if (state.airMode !== 'blow' || state.editing) { gate = false; return; }
+    var thr = blowThreshold(), now = performance.now();
+
+    if (!gate) {
+      if (level > thr && now > cooldownUntil) {
+        gate = true; peakHold = level; lowCount = 0;
+        setAir(true);
+      }
+    } else {
+      peakHold = Math.max(level, peakHold * 0.97);
+      var stopLevel = Math.max(thr * 0.4, peakHold * 0.3);
+      if (level < stopLevel) lowCount++; else lowCount = 0;
+      if (lowCount >= 2) {
+        gate = false; cooldownUntil = now + 80;
+        setAir(false);
+      }
+    }
+  }
+
+  /* =====================================================================
+     Stage, holes, rendering
+     ===================================================================== */
+  var stage = document.getElementById('stage');
+  var holeEls = [];
+  for (var hi = 0; hi < HOLE_COUNT; hi++) {
+    var he = document.createElement('div');
+    he.className = 'hole';
+    var lab = document.createElement('span');
+    lab.textContent = LABELS[hi];
+    he.appendChild(lab);
+    stage.appendChild(he);
+    holeEls.push(he);
+  }
+  var airEl = document.createElement('div');
+  airEl.className = 'air';
+  airEl.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10a3 3 0 1 0-3-3"/><path d="M3 12h15a3 3 0 1 1-3 3"/><path d="M3 16h7"/></svg><span>AIR</span>';
+  stage.appendChild(airEl);
+
+  function W() { return stage.clientWidth; }
+  function H() { return stage.clientHeight; }
+  function unit() { return clamp(Math.min(W() / 1194, H() / 834), 0.55, 1.25); }
+  function holeR(i) { return 44 * state.scale * unit() * SIZE[i]; }
+  function airR() { return 54 * unit(); }
+  function holeCenter(i) { return { x: state.holes[i][0] * W(), y: state.holes[i][1] * H() }; }
+  function airCenter() { return { x: state.air[0] * W(), y: state.air[1] * H() }; }
+
+  function layout() {
+    for (var i = 0; i < HOLE_COUNT; i++) {
+      var r = holeR(i), c = holeCenter(i), el = holeEls[i];
+      el.style.width = el.style.height = (2 * r) + 'px';
+      el.style.left = c.x + 'px'; el.style.top = c.y + 'px';
+      el.firstChild.style.fontSize = Math.max(14, r * 0.6) + 'px';
+    }
+    var ar = airR(), ac = airCenter();
+    airEl.style.width = airEl.style.height = (2 * ar) + 'px';
+    airEl.style.left = ac.x + 'px'; airEl.style.top = ac.y + 'px';
+  }
+
+  var noteEl = document.getElementById('note'), subEl = document.getElementById('sub');
+  var covEl = document.getElementById('cov'), hintEl = document.getElementById('hint');
+
+  function guideMask() { return state.guide === null ? 0 : MASKS[state.guide]; }
+
+  function render() {
+    var gm = guideMask();
+    for (var i = 0; i < HOLE_COUNT; i++) {
+      holeEls[i].classList.toggle('covered', !!covered[i]);
+      holeEls[i].classList.toggle('guide', !!(gm & (1 << i)));
+    }
+    airEl.classList.toggle('on', state.airOn && !state.editing);
+    stage.classList.toggle('editing', state.editing);
+    document.body.classList.toggle('editing', state.editing);
+
+    var midi = currentMidi();
+    noteEl.textContent = midiName(midi);
+    subEl.textContent = RANGES[state.range].name + ' C \u00B7 ' + Math.round(midiHz(midi)) + ' Hz';
+    var names = [];
+    for (var k = 0; k < HOLE_COUNT; k++) if (covered[k]) names.push(LABELS[k]);
+    covEl.textContent = names.length ? names.join(' ') : 'all open';
+    hintEl.textContent = state.airMode === 'space' ? 'hold SPACE to blow' : '';
+    document.getElementById('editBtn').textContent = state.editing ? 'Done' : 'Edit Layout';
+    document.getElementById('editBtn').className = 'btn' + (state.editing ? ' green' : '');
+  }
+
+  /* =====================================================================
+     Touch / pointer handling
+     ===================================================================== */
+  var touches = {};      // pointerId -> {x, y}
+  var holeOfTouch = {};  // pointerId -> hole index
+  var airTouches = {};   // pointerId -> true
+  var drags = {};        // pointerId -> {kind, i, dx, dy}
+  var TOP_INSET = 96;
+
+  function localPoint(e) {
+    var r = stage.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+
+  function recompute() {
+    var result = {}, u = unit(), id;
+    for (id in touches) {
+      var p = touches[id], cur = holeOfTouch[id];
+      if (cur !== undefined) {
+        var cc = holeCenter(cur);
+        if (Math.hypot(p.x - cc.x, p.y - cc.y) <= Math.max(holeR(cur) * 1.6, 62 * u)) { result[cur] = true; continue; }
+      }
+      var best = -1, bestGap = Infinity;
+      for (var i = 0; i < HOLE_COUNT; i++) {
+        var c = holeCenter(i);
+        var gap = Math.hypot(p.x - c.x, p.y - c.y) - Math.max(holeR(i) * 1.35, 50 * u);
+        if (gap <= 0 && gap < bestGap) { bestGap = gap; best = i; }
+      }
+      if (best >= 0) { holeOfTouch[id] = best; result[best] = true; } else { delete holeOfTouch[id]; }
+    }
+    covered = result;
+    updatePitch();
+    render();
+  }
+
+  function hitTarget(p, margin) {
+    var best = null, bestGap = Infinity;
+    for (var i = 0; i < HOLE_COUNT; i++) {
+      var c = holeCenter(i), gap = Math.hypot(p.x - c.x, p.y - c.y) - holeR(i) * margin;
+      if (gap <= 0 && gap < bestGap) { bestGap = gap; best = { kind: 'hole', i: i }; }
+    }
+    var ac = airCenter(), ag = Math.hypot(p.x - ac.x, p.y - ac.y) - airR() * margin;
+    if (ag <= 0 && ag < bestGap) best = { kind: 'air' };
+    return best;
+  }
+
+  function normalizePos(x, y, r) {
+    var w = W(), h = H();
+    var nx = clamp(x, r, Math.max(r, w - r));
+    var minY = TOP_INSET + r, maxY = Math.max(minY, h - 24 - r);
+    return [nx / w, clamp(y, minY, maxY) / h];
+  }
+
+  stage.addEventListener('pointerdown', function (e) {
+    e.preventDefault();
+    ensureAudio();
+    try { stage.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    var p = localPoint(e), id = e.pointerId;
+
+    if (state.editing) {
+      var hit = hitTarget(p, 1.15);
+      if (!hit) return;
+      var c = hit.kind === 'air' ? airCenter() : holeCenter(hit.i);
+      drags[id] = { kind: hit.kind, i: hit.i, dx: c.x - p.x, dy: c.y - p.y };
+      return;
+    }
+
+    var ac = airCenter();
+    if (Math.hypot(p.x - ac.x, p.y - ac.y) <= airR() * 1.1) {
+      airTouches[id] = true;
+      if (state.airMode === 'hold') setAir(true); else setAir(!state.airOn);
+      return;
+    }
+    touches[id] = p;
+    recompute();
+  });
+
+  stage.addEventListener('pointermove', function (e) {
+    var id = e.pointerId, p = localPoint(e);
+    if (state.editing) {
+      var d = drags[id];
+      if (!d) return;
+      var tx = p.x + d.dx, ty = p.y + d.dy;
+      if (d.kind === 'air') state.air = normalizePos(tx, ty, airR());
+      else state.holes[d.i] = normalizePos(tx, ty, holeR(d.i));
+      layout();
+      return;
+    }
+    if (airTouches[id]) return;
+    if (touches[id]) { touches[id] = p; recompute(); }
+  });
+
+  function endPointer(e) {
+    var id = e.pointerId;
+    if (state.editing) {
+      if (drags[id]) { delete drags[id]; save(); }
+      return;
+    }
+    if (airTouches[id]) {
+      delete airTouches[id];
+      if (state.airMode === 'hold' && Object.keys(airTouches).length === 0) setAir(false);
+      return;
+    }
+    if (touches[id]) { delete touches[id]; delete holeOfTouch[id]; recompute(); }
+  }
+  stage.addEventListener('pointerup', endPointer);
+  stage.addEventListener('pointercancel', endPointer);
+
+  function clearTouches() { touches = {}; holeOfTouch = {}; airTouches = {}; drags = {}; covered = {}; }
+
+  /* =====================================================================
+     Keyboard (space bar blows air in "Space" mode)
+     ===================================================================== */
+  window.addEventListener('keydown', function (e) {
+    ensureAudio();
+    if (e.code === 'Space') {
+      e.preventDefault();
+      if (!e.repeat && state.airMode === 'space' && !state.editing) setAir(true);
+    }
+  });
+  window.addEventListener('keyup', function (e) {
+    if (e.code === 'Space') {
+      e.preventDefault();
+      if (state.airMode === 'space') setAir(false);
+    }
+  });
+  window.addEventListener('blur', function () { if (state.airMode === 'space' || state.airMode === 'hold') setAir(false); });
+
+  /* =====================================================================
+     UI wiring
+     ===================================================================== */
+  var editBtn = document.getElementById('editBtn');
+  editBtn.addEventListener('click', function () {
+    state.editing = !state.editing;
+    clearTouches();
+    if (state.editing) { setAir(false); } else { save(); }
+    updatePitch(); updateAir(); render();
+  });
+
+  var sizeSlider = document.getElementById('sizeSlider');
+  sizeSlider.value = state.scale;
+  sizeSlider.addEventListener('input', function () { state.scale = parseFloat(sizeSlider.value); layout(); save(); });
+
+  document.getElementById('resetBtn').addEventListener('click', function () {
+    state.holes = DEFAULT_HOLES.map(function (p) { return p.slice(); });
+    state.air = DEFAULT_AIR.slice();
+    state.scale = 1; sizeSlider.value = 1;
+    layout(); save();
+  });
+
+  var backdrop = document.getElementById('backdrop');
+  function openSheet() { refreshSheet(); backdrop.classList.add('open'); }
+  function closeSheet() { backdrop.classList.remove('open'); }
+  document.getElementById('gearBtn').addEventListener('click', openSheet);
+  document.getElementById('closeBtn').addEventListener('click', closeSheet);
+  backdrop.addEventListener('pointerdown', function (e) { if (e.target === backdrop) closeSheet(); });
+  document.getElementById('sheet').addEventListener('pointerdown', function (e) { e.stopPropagation(); });
+
+  function makeSeg(el, options, getter, setter) {
+    el.innerHTML = '';
+    options.forEach(function (opt) {
+      var b = document.createElement('button');
+      b.textContent = opt[1]; b.setAttribute('data-v', opt[0]);
+      b.addEventListener('click', function () { setter(opt[0]); refreshSheet(); });
+      el.appendChild(b);
+    });
+    return function () {
+      Array.prototype.forEach.call(el.children, function (b) {
+        b.classList.toggle('sel', b.getAttribute('data-v') === getter());
+      });
+    };
+  }
+
+  var refreshRange = makeSeg(document.getElementById('segRange'),
+    Object.keys(RANGES).map(function (k) { return [k, RANGES[k].name]; }),
+    function () { return state.range; },
+    function (v) { state.range = v; save(); updatePitch(); render(); });
+
+  var refreshAir = makeSeg(document.getElementById('segAir'), AIR_MODES,
+    function () { return state.airMode; },
+    function (v) {
+      state.airMode = v; save();
+      setAir(false); gate = false;
+      if (v === 'blow') { ensureAudio(); startMic(); } else { stopMic(); }
+      updateAir(); render();
+    });
+
+  var volSlider = document.getElementById('volSlider');
+  volSlider.value = state.volume;
+  volSlider.addEventListener('input', function () { state.volume = parseFloat(volSlider.value); updateVolume(); save(); });
+
+  var sensSlider = document.getElementById('sensSlider');
+  sensSlider.value = state.sens;
+  sensSlider.addEventListener('input', function () { state.sens = parseFloat(sensSlider.value); save(); placeMeterLine(); });
+
+  var guideSwitch = document.getElementById('guideSwitch');
+  guideSwitch.addEventListener('click', function () {
+    state.guide = state.guide === null ? 9 : null;
+    refreshSheet(); render();
+  });
+  document.getElementById('guideDown').addEventListener('click', function () {
+    state.guide = (state.guide + NOTE_COUNT - 1) % NOTE_COUNT; refreshSheet(); render();
+  });
+  document.getElementById('guideUp').addEventListener('click', function () {
+    state.guide = (state.guide + 1) % NOTE_COUNT; refreshSheet(); render();
+  });
+
+  var meterFill = document.getElementById('meterFill'), meterLine = document.getElementById('meterLine');
+  function placeMeterLine() { meterLine.style.left = (meterFraction(blowThreshold()) * 100) + '%'; }
+
+  function refreshSheet() {
+    refreshRange(); refreshAir();
+    document.getElementById('blowBox').classList.toggle('hidden', state.airMode !== 'blow');
+    document.getElementById('spaceBox').classList.toggle('hidden', state.airMode !== 'space');
+    guideSwitch.classList.toggle('on', state.guide !== null);
+    document.getElementById('guideBox').classList.toggle('hidden', state.guide === null);
+    if (state.guide !== null) {
+      document.getElementById('guideName').textContent = midiName(RANGES[state.range].low + state.guide);
+    }
+    placeMeterLine();
+    render();
+  }
+
+  // live microphone meter
+  setInterval(function () {
+    if (!backdrop.classList.contains('open') || state.airMode !== 'blow') return;
+    meterFill.style.width = (meterFraction(micLevel) * 100) + '%';
+  }, 60);
+
+  /* =====================================================================
+     Start-up: first touch unlocks audio, keep the screen awake, offline cache
+     ===================================================================== */
+  document.addEventListener('pointerdown', ensureAudio, true);
+  document.addEventListener('gesturestart', function (e) { e.preventDefault(); });
+  document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  document.addEventListener('touchmove', function (e) {
+    if (!document.getElementById('sheet').contains(e.target)) e.preventDefault();
+  }, { passive: false });
+
+  var wakeLock = null;
+  function requestWake() {
+    try {
+      if ('wakeLock' in navigator && !wakeLock) {
+        navigator.wakeLock.request('screen').then(function (lock) {
+          wakeLock = lock;
+          lock.addEventListener('release', function () { wakeLock = null; });
+        }).catch(function () { /* not allowed */ });
+      }
+    } catch (e) { /* ignore */ }
+  }
+  document.addEventListener('pointerdown', requestWake);
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') { requestWake(); if (ctx && ctx.state !== 'running') ctx.resume(); }
+    else { setAir(false); }
+  });
+
+  window.addEventListener('resize', layout);
+  window.addEventListener('orientationchange', function () { setTimeout(layout, 200); });
+
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+    window.addEventListener('load', function () { navigator.serviceWorker.register('./sw.js').catch(function () { /* ignore */ }); });
+  }
+
+  layout();
+  render();
+})();
+</script>
+</body>
+</html>
