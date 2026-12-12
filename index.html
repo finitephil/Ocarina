@@ -195,7 +195,7 @@
       <p id="micMsg" class="note err"></p>
     </div>
     <div id="spaceBox" class="hidden">
-      <p class="note">Hold the <b>space bar</b> on a keyboard to blow air. You can still tap the Air button by hand.</p>
+      <p class="note">The air stays on by itself. Hold the <b>space bar</b> on a keyboard to cut it off, and let go to bring it back. You can still tap the Air button by hand.</p>
     </div>
 
     <h3>Fingering guide</h3>
@@ -316,6 +316,7 @@
     } catch (e) { /* ignore */ }
   }
   load();
+  state.airOn = state.airMode === 'space';
 
   /* =====================================================================
      Pitch from fingering
@@ -401,6 +402,7 @@
   function ensureAudio() {
     if (!ctx) buildAudio();
     if (ctx && ctx.state !== 'running') { try { ctx.resume(); } catch (e) { /* ignore */ } }
+    if (ctx && !ctx.__ready) { ctx.__ready = true; updatePitch(); updateAir(); }
     if (pendingMic && ctx) { pendingMic = false; startMic(); }
   }
 
@@ -584,7 +586,7 @@
     var names = [];
     for (var k = 0; k < HOLE_COUNT; k++) if (covered[k]) names.push(LABELS[k]);
     covEl.textContent = names.length ? names.join(' ') : 'all open';
-    hintEl.textContent = state.airMode === 'space' ? 'hold SPACE to blow' : '';
+    hintEl.textContent = state.airMode === 'space' ? 'air is on \u00B7 hold SPACE to cut it' : '';
     document.getElementById('editBtn').textContent = state.editing ? 'Done' : 'Edit Layout';
     document.getElementById('editBtn').className = 'btn' + (state.editing ? ' green' : '');
   }
@@ -706,16 +708,19 @@
     ensureAudio();
     if (e.code === 'Space') {
       e.preventDefault();
-      if (!e.repeat && state.airMode === 'space' && !state.editing) setAir(true);
+      if (!e.repeat && state.airMode === 'space' && !state.editing) setAir(false);   // space cuts the air
     }
   });
   window.addEventListener('keyup', function (e) {
     if (e.code === 'Space') {
       e.preventDefault();
-      if (state.airMode === 'space') setAir(false);
+      if (state.airMode === 'space' && !state.editing) setAir(true);                 // release: air is back
     }
   });
-  window.addEventListener('blur', function () { if (state.airMode === 'space' || state.airMode === 'hold') setAir(false); });
+  window.addEventListener('blur', function () {
+    if (state.airMode === 'hold') setAir(false);
+    if (state.airMode === 'space' && !state.editing) setAir(true);
+  });
 
   /* =====================================================================
      UI wiring
@@ -724,7 +729,7 @@
   editBtn.addEventListener('click', function () {
     state.editing = !state.editing;
     clearTouches();
-    if (state.editing) { setAir(false); } else { save(); }
+    if (state.editing) { setAir(false); } else { save(); if (state.airMode === 'space') setAir(true); }
     updatePitch(); updateAir(); render();
   });
 
@@ -772,6 +777,7 @@
     function (v) {
       state.airMode = v; save();
       setAir(false); gate = false;
+      if (v === 'space' && !state.editing) setAir(true);
       if (v === 'blow') { ensureAudio(); startMic(); } else { stopMic(); }
       updateAir(); render();
     });
@@ -843,6 +849,7 @@
   document.addEventListener('visibilitychange', function () {
     if (document.visibilityState === 'visible') { requestWake(); if (ctx && ctx.state !== 'running') ctx.resume(); }
     else { setAir(false); }
+    if (document.visibilityState === 'visible' && state.airMode === 'space' && !state.editing) setAir(true);
   });
 
   window.addEventListener('resize', layout);

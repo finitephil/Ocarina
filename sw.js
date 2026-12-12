@@ -1,6 +1,6 @@
 // Offline cache: serves the app instantly and keeps it working without a connection.
 // Bump CACHE when you publish changes so phones pick up the new files.
-var CACHE = 'ocarina-v2';
+var CACHE = 'ocarina-v3';
 var ASSETS = [
   './',
   './index.html',
